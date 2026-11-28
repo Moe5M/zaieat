@@ -1,0 +1,1668 @@
+openapi: 3.0.3
+info:
+  title: ZayatYar API
+  description: >-
+    Production scrap & recycling marketplace for Iran (Phase 0 draft contract).
+    Zero commission; the only revenue is the buyer subscription. Money is
+    integer Toman everywhere. User-facing messages are Persian (message_fa).
+  version: 0.1.0
+servers:
+  - url: https://api.zayatyar.example/api/v1
+    description: Production (placeholder host, set at deploy time)
+  - url: http://localhost:8080/api/v1
+    description: Local docker-compose
+tags:
+  - name: auth
+  - name: me
+  - name: materials
+  - name: locations
+  - name: listings
+  - name: offers
+  - name: deals
+  - name: subscriptions
+  - name: payments
+  - name: ratings
+  - name: devices
+  - name: notifications
+  - name: social-safety
+  - name: admin
+  - name: system
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      tags: [system]
+      summary: Liveness probe
+      security: []
+      operationId: health
+      responses:
+        '200':
+          description: Process is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+  /ready:
+    get:
+      tags: [system]
+      summary: Readiness probe (Postgres + Redis reachable)
+      security: []
+      operationId: ready
+      responses:
+        '200':
+          description: Ready
+        '503':
+          $ref: '#/components/responses/Error'
+  /auth/otp/request:
+    post:
+      tags: [auth]
+      summary: Request an SMS OTP for a phone number
+      security: []
+      operationId: requestOtp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone:
+                  type: string
+                  example: '09121234567'
+      responses:
+        '200':
+          description: OTP sent (always 200 for unknown phones, to avoid enumeration)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  expires_in_seconds:
+                    type: integer
+                    example: 120
+        '429':
+          $ref: '#/components/responses/Error'
+  /auth/otp/verify:
+    post:
+      tags: [auth]
+      summary: Verify OTP and log in (creates the user on first login)
+      security: []
+      operationId: verifyOtp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code, role]
+              properties:
+                phone:
+                  type: string
+                  example: '09121234567'
+                code:
+                  type: string
+                  example: '123456'
+                role:
+                  type: string
+                  enum: [seller, buyer]
+                  description: Active role for this session (one account may hold both roles)
+                device_name:
+                  type: string
+      responses:
+        '200':
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '401':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate a refresh token and issue a new access token
+      security: []
+      operationId: refreshTokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        '200':
+          description: New token pair (the presented refresh token is revoked)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '401':
+          $ref: '#/components/responses/Error'
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke the presented refresh-token family
+      operationId: logout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        '204':
+          description: Logged out
+  /me:
+    get:
+      tags: [me]
+      summary: Current user and active role
+      operationId: getMe
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+    patch:
+      tags: [me]
+      summary: Update basic profile (display name)
+      operationId: updateMe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+  /me/buyer-profile:
+    get:
+      tags: [me]
+      summary: Get my buyer profile
+      operationId: getBuyerProfile
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuyerProfile'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [me]
+      summary: Create or update my buyer profile (activates the buyer role)
+      operationId: upsertBuyerProfile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BuyerProfileInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuyerProfile'
+  /materials:
+    get:
+      tags: [materials]
+      summary: Active material catalog
+      operationId: listMaterials
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Material'
+  /seller/locations:
+    get:
+      tags: [locations]
+      summary: List my saved locations
+      operationId: listSellerLocations
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SellerLocation'
+    post:
+      tags: [locations]
+      summary: Save a named location
+      operationId: createSellerLocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SellerLocationInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerLocation'
+  /seller/locations/{locationId}:
+    parameters:
+      - $ref: '#/components/parameters/LocationId'
+    patch:
+      tags: [locations]
+      summary: Edit my saved location
+      operationId: updateSellerLocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SellerLocationInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SellerLocation'
+        '403':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [locations]
+      summary: Delete my saved location
+      operationId: deleteSellerLocation
+      responses:
+        '204':
+          description: Deleted
+  /listings/uploads:
+    post:
+      tags: [listings]
+      summary: Get presigned upload URLs for listing photos (max 3)
+      operationId: listingUploadUrls
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [count]
+              properties:
+                count:
+                  type: integer
+                  minimum: 1
+                  maximum: 3
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uploads:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        object_key:
+                          type: string
+                        upload_url:
+                          type: string
+                          format: uri
+  /listings:
+    post:
+      tags: [listings]
+      summary: Create and publish a listing
+      operationId: createListing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListingCreate'
+      responses:
+        '201':
+          description: Published
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingOwnerView'
+        '409':
+          $ref: '#/components/responses/Error'
+  /listings/nearby:
+    get:
+      tags: [listings]
+      summary: Open listings near a point (approximate positions only)
+      operationId: nearbyListings
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema:
+            type: number
+            format: double
+        - name: lng
+          in: query
+          required: true
+          schema:
+            type: number
+            format: double
+        - name: radius_km
+          in: query
+          schema:
+            type: number
+            default: 10
+        - name: material_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: min_total_kg
+          in: query
+          schema:
+            type: number
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK, sorted by distance
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ListingPublicView'
+  /listings/mine:
+    get:
+      tags: [listings]
+      summary: My listings as a seller (all statuses)
+      operationId: myListings
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ListingStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ListingOwnerView'
+  /listings/{listingId}:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    get:
+      tags: [listings]
+      summary: Listing detail (public view; owner view when the caller owns it)
+      operationId: getListing
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ListingPublicView'
+                  - $ref: '#/components/schemas/ListingOwnerView'
+        '404':
+          $ref: '#/components/responses/Error'
+  /listings/{listingId}/extend:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    post:
+      tags: [listings]
+      summary: Extend once after a no-offer close (owner only)
+      operationId: extendListing
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                window_minutes:
+                  type: integer
+                  enum: [15, 30, 60, 120]
+      responses:
+        '200':
+          description: Extended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingOwnerView'
+        '409':
+          $ref: '#/components/responses/Error'
+  /listings/{listingId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    post:
+      tags: [listings]
+      summary: Cancel my listing before award
+      operationId: cancelListing
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingOwnerView'
+        '409':
+          $ref: '#/components/responses/Error'
+  /listings/{listingId}/accept-top:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    post:
+      tags: [listings]
+      summary: Accept the current top offer early (awards immediately)
+      operationId: acceptTopOffer
+      responses:
+        '200':
+          description: Awarded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deal'
+        '409':
+          $ref: '#/components/responses/Error'
+  /listings/{listingId}/offers:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    get:
+      tags: [offers]
+      summary: All offers on my listing, ranked (owner only, buyers anonymous)
+      operationId: listListingOffers
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Offer'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [offers]
+      summary: Place or raise my offer (subscription and radius gated)
+      operationId: placeOffer
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferCreate'
+      responses:
+        '201':
+          description: Offer placed or raised
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offer'
+        '402':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /offers/mine:
+    get:
+      tags: [offers]
+      summary: My offers as a buyer
+      operationId: myOffers
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Offer'
+  /deals/mine:
+    get:
+      tags: [deals]
+      summary: My deals as seller or buyer (visible even after subscription expiry)
+      operationId: myDeals
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Deal'
+  /deals/{dealId}:
+    parameters:
+      - $ref: '#/components/parameters/DealId'
+    get:
+      tags: [deals]
+      summary: Deal detail for the two parties only (exact location and phone live here)
+      operationId: getDeal
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DealDetail'
+        '403':
+          $ref: '#/components/responses/Error'
+  /deals/{dealId}/complete:
+    parameters:
+      - $ref: '#/components/parameters/DealId'
+    post:
+      tags: [deals]
+      summary: Mark pickup completed (either party, idempotent)
+      operationId: completeDeal
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deal'
+  /deals/{dealId}/actuals:
+    parameters:
+      - $ref: '#/components/parameters/DealId'
+    post:
+      tags: [deals]
+      summary: Record actual weights and final amount (winner buyer, records only)
+      operationId: recordActuals
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [listing_item_id, actual_kg]
+                    properties:
+                      listing_item_id:
+                        type: string
+                        format: uuid
+                      actual_kg:
+                        type: number
+                      final_price_per_kg_toman:
+                        type: integer
+                        format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DealDetail'
+  /deals/{dealId}/no-show:
+    parameters:
+      - $ref: '#/components/parameters/DealId'
+    post:
+      tags: [deals]
+      summary: Seller reports the winner as a no-show
+      operationId: reportNoShow
+      responses:
+        '200':
+          description: Deal cancelled as no-show; winning offer excluded from re-award
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deal'
+  /deals/{dealId}/award-next:
+    parameters:
+      - $ref: '#/components/parameters/DealId'
+    post:
+      tags: [deals]
+      summary: Award the next-highest active offer after a no-show
+      operationId: awardNext
+      responses:
+        '200':
+          description: New deal created for the next offer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deal'
+        '409':
+          $ref: '#/components/responses/Error'
+  /deals/{dealId}/rating:
+    parameters:
+      - $ref: '#/components/parameters/DealId'
+    post:
+      tags: [ratings]
+      summary: Rate the counterparty of this deal (once per party)
+      operationId: rateDeal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [score]
+              properties:
+                score:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                comment:
+                  type: string
+      responses:
+        '201':
+          description: Rating recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rating'
+        '409':
+          $ref: '#/components/responses/Error'
+  /subscriptions/me:
+    get:
+      tags: [subscriptions]
+      summary: My current subscription state (derived from ends_at)
+      operationId: mySubscription
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+  /subscriptions/payments:
+    post:
+      tags: [payments]
+      summary: Create a subscription payment and get the gateway pay URL
+      operationId: createSubscriptionPayment
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Payment created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment:
+                    $ref: '#/components/schemas/Payment'
+                  pay_url:
+                    type: string
+                    format: uri
+        '409':
+          $ref: '#/components/responses/Error'
+  /payments/callback:
+    get:
+      tags: [payments]
+      summary: >-
+        Gateway redirect target. Unauthenticated by design; trust comes only
+        from the server-side verify call to the gateway. Responds with a
+        redirect to the app deep link.
+      security: []
+      operationId: paymentCallback
+      parameters:
+        - name: Authority
+          in: query
+          schema:
+            type: string
+        - name: Status
+          in: query
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to zayatyar://payment/result with the outcome
+  /payments/mine:
+    get:
+      tags: [payments]
+      summary: My payment history
+      operationId: myPayments
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Payment'
+  /device-tokens:
+    post:
+      tags: [devices]
+      summary: Register or refresh an FCM device token
+      operationId: registerDeviceToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                platform:
+                  type: string
+                  enum: [android]
+                  default: android
+      responses:
+        '204':
+          description: Registered
+  /device-tokens/{token}:
+    delete:
+      tags: [devices]
+      summary: Unregister a device token
+      operationId: deleteDeviceToken
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Deleted
+  /notifications:
+    get:
+      tags: [notifications]
+      summary: In-app notifications (the reliable channel) with unread count
+      operationId: listNotifications
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unread_count:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+  /notifications/{notificationId}/read:
+    post:
+      tags: [notifications]
+      summary: Mark one notification as read
+      operationId: markNotificationRead
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Marked read
+  /reports:
+    post:
+      tags: [social-safety]
+      summary: Report a user or listing
+      operationId: createReport
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reported_user_id, reason]
+              properties:
+                reported_user_id:
+                  type: string
+                  format: uuid
+                listing_id:
+                  type: string
+                  format: uuid
+                reason:
+                  type: string
+      responses:
+        '201':
+          description: Report received
+  /blocks:
+    post:
+      tags: [social-safety]
+      summary: Block a user (their content is hidden from me)
+      operationId: blockUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [blocked_user_id]
+              properties:
+                blocked_user_id:
+                  type: string
+                  format: uuid
+      responses:
+        '204':
+          description: Blocked
+  /blocks/{userId}:
+    delete:
+      tags: [social-safety]
+      summary: Unblock a user
+      operationId: unblockUser
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Unblocked
+  /ws/ticket:
+    post:
+      tags: [system]
+      summary: Mint a one-time WebSocket ticket (alternative to subprotocol auth)
+      operationId: wsTicket
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket:
+                    type: string
+                  expires_in_seconds:
+                    type: integer
+                    example: 30
+  /ws:
+    get:
+      tags: [system]
+      summary: >-
+        WebSocket upgrade. Auth via Sec-WebSocket-Protocol "bearer, <JWT>" or a
+        one-time ticket from /ws/ticket. Topics and event types are specified
+        in PHASE-0.md section 7.3 (offer.placed, offer.outbid,
+        listing.awarded, listing.expired, subscription.expiring).
+      operationId: websocket
+      responses:
+        '101':
+          description: Switching protocols (WebSocket established)
+  /admin/users:
+    get:
+      tags: [admin]
+      summary: Search users (admin only)
+      operationId: adminListUsers
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+        '403':
+          $ref: '#/components/responses/Error'
+  /admin/users/{userId}/suspend:
+    post:
+      tags: [admin]
+      summary: Suspend a user (admin only)
+      operationId: adminSuspendUser
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Suspended
+  /admin/users/{userId}/unsuspend:
+    post:
+      tags: [admin]
+      summary: Reinstate a user (admin only)
+      operationId: adminUnsuspendUser
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Reinstated
+  /admin/users/{userId}/verify:
+    post:
+      tags: [admin]
+      summary: Manually verify a user (admin only)
+      operationId: adminVerifyUser
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Verified
+  /admin/materials:
+    get:
+      tags: [admin]
+      summary: List all materials including inactive (admin only)
+      operationId: adminListMaterials
+      responses:
+        '200':
+          description: OK
+    post:
+      tags: [admin]
+      summary: Create a material (admin only)
+      operationId: adminCreateMaterial
+      responses:
+        '201':
+          description: Created
+  /admin/materials/{materialId}:
+    patch:
+      tags: [admin]
+      summary: Edit a material incl. min increment and active flag (admin only)
+      operationId: adminUpdateMaterial
+      parameters:
+        - name: materialId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+  /admin/config:
+    get:
+      tags: [admin]
+      summary: Read app_config (subscription price, caps, windows) (admin only)
+      operationId: adminGetConfig
+      responses:
+        '200':
+          description: OK
+    patch:
+      tags: [admin]
+      summary: Update app_config values (admin only)
+      operationId: adminUpdateConfig
+      responses:
+        '200':
+          description: OK
+  /admin/payments:
+    get:
+      tags: [admin]
+      summary: List payments for reconciliation (admin only)
+      operationId: adminListPayments
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived access JWT (15 min) with the active role in the role claim.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        Client-generated UUID. A retry with the same key and identical body
+        replays the stored response; the same key with a different body
+        returns 409 IDEMPOTENCY_CONFLICT.
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 20
+    ListingId:
+      name: listingId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    DealId:
+      name: dealId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    LocationId:
+      name: locationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Error:
+      description: Error envelope (used for every error response)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [code, message_fa]
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code (see PHASE-0.md section 7.1)
+          example: SUBSCRIPTION_REQUIRED
+        message_fa:
+          type: string
+          description: Persian user-facing message (clients display this)
+          example: اشتراک شما فعال نیست.
+        message_en:
+          type: string
+          description: Optional English diagnostic message
+        details:
+          type: object
+          additionalProperties: true
+    Paginated:
+      type: object
+      required: [items, page, page_size, total]
+      properties:
+        items:
+          type: array
+          items: {}
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+    AuthTokens:
+      type: object
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_in_seconds:
+          type: integer
+          example: 900
+        user:
+          $ref: '#/components/schemas/User'
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        phone:
+          type: string
+          description: Only ever returned to the user themselves (and to a deal counterparty via DealDetail)
+          example: '09121234567'
+        display_name:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+            enum: [seller, buyer, admin]
+        active_role:
+          type: string
+          enum: [seller, buyer, admin]
+        status:
+          type: string
+          enum: [active, suspended]
+        rating_avg:
+          type: number
+        rating_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+    BuyerProfile:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        vehicle_type:
+          type: string
+        vehicle_capacity_kg:
+          type: integer
+        plate:
+          type: string
+        base_lat:
+          type: number
+          format: double
+        base_lng:
+          type: number
+          format: double
+        service_radius_km:
+          type: integer
+          default: 10
+        rating_avg:
+          type: number
+        rating_count:
+          type: integer
+    BuyerProfileInput:
+      type: object
+      required: [vehicle_type, plate, base_lat, base_lng]
+      properties:
+        vehicle_type:
+          type: string
+        vehicle_capacity_kg:
+          type: integer
+        plate:
+          type: string
+        base_lat:
+          type: number
+          format: double
+        base_lng:
+          type: number
+          format: double
+        service_radius_km:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+    SellerLocation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+          example: خانه
+        address_note:
+          type: string
+        lat:
+          type: number
+          format: double
+        lng:
+          type: number
+          format: double
+    SellerLocationInput:
+      type: object
+      required: [label, lat, lng]
+      properties:
+        label:
+          type: string
+        address_note:
+          type: string
+        lat:
+          type: number
+          format: double
+        lng:
+          type: number
+          format: double
+    Material:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+          example: cardboard
+        name_fa:
+          type: string
+          example: مقوا
+        name_en:
+          type: string
+          example: Cardboard
+        icon:
+          type: string
+        min_increment_per_kg_toman:
+          type: integer
+          format: int64
+          default: 100
+        reference_price_per_kg_toman:
+          type: integer
+          format: int64
+          nullable: true
+          description: Optional admin-set market reference (informational only)
+    ListingStatus:
+      type: string
+      enum: [draft, open, awarded, completed, expired, cancelled]
+    ListingItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        material:
+          $ref: '#/components/schemas/Material'
+        estimated_kg:
+          type: number
+    ListingItemInput:
+      type: object
+      required: [material_id, estimated_kg]
+      properties:
+        material_id:
+          type: string
+          format: uuid
+        estimated_kg:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+    ListingCreate:
+      type: object
+      required: [items, window_minutes]
+      properties:
+        location_id:
+          type: string
+          format: uuid
+          description: A saved seller location; alternatively pass lat/lng directly
+        lat:
+          type: number
+          format: double
+        lng:
+          type: number
+          format: double
+        address_note:
+          type: string
+        note:
+          type: string
+        preferred_pickup_at:
+          type: string
+          format: date-time
+        photo_keys:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ListingItemInput'
+        window_minutes:
+          type: integer
+          enum: [15, 30, 60, 120]
+    ListingPublicView:
+      type: object
+      description: >-
+        Public/buyer view. Contains ONLY the approximate location; there is no
+        exact lat/lng and no phone in this schema by construction.
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ListingStatus'
+        approx_lat:
+          type: number
+          format: double
+        approx_lng:
+          type: number
+          format: double
+        distance_km:
+          type: number
+          description: Distance from the query point to the approximate position
+        address_area:
+          type: string
+          description: Coarse area label only (no street address)
+        note:
+          type: string
+        preferred_pickup_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListingItem'
+        total_estimated_kg:
+          type: number
+        photo_urls:
+          type: array
+          items:
+            type: string
+            format: uri
+        top_offer_total_toman:
+          type: integer
+          format: int64
+          nullable: true
+        offers_count:
+          type: integer
+        bidding_ends_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    ListingOwnerView:
+      allOf:
+        - $ref: '#/components/schemas/ListingPublicView'
+        - type: object
+          properties:
+            lat:
+              type: number
+              format: double
+              description: Exact latitude (owner only)
+            lng:
+              type: number
+              format: double
+              description: Exact longitude (owner only)
+            address_note:
+              type: string
+            extensions_used:
+              type: integer
+            expires_at:
+              type: string
+              format: date-time
+    OfferItem:
+      type: object
+      properties:
+        listing_item_id:
+          type: string
+          format: uuid
+        price_per_kg_toman:
+          type: integer
+          format: int64
+    OfferCreate:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          description: Must price EVERY item of the listing or the API returns 422 OFFER_INCOMPLETE
+          items:
+            $ref: '#/components/schemas/OfferItem'
+    Offer:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        listing_id:
+          type: string
+          format: uuid
+        buyer_label:
+          type: string
+          description: Anonymous label in owner/public views (e.g. buyer-3); absent in the buyer's own view
+          example: buyer-3
+        is_mine:
+          type: boolean
+        status:
+          type: string
+          enum: [active, won, lost, lost_no_show]
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OfferItem'
+        total_toman:
+          type: integer
+          format: int64
+          description: Sum of price_per_kg times estimated_kg over all items (server-computed)
+        created_at:
+          type: string
+          format: date-time
+          description: First submission time; preserved across raises and used for tie-breaks
+        updated_at:
+          type: string
+          format: date-time
+    Deal:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        listing_id:
+          type: string
+          format: uuid
+        offer_id:
+          type: string
+          format: uuid
+        seller_id:
+          type: string
+          format: uuid
+        buyer_id:
+          type: string
+          format: uuid
+        agreed_total_toman:
+          type: integer
+          format: int64
+        actual_total_toman:
+          type: integer
+          format: int64
+          nullable: true
+        status:
+          type: string
+          enum: [awarded, completed, cancelled, no_show]
+        awarded_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+    DealDetail:
+      allOf:
+        - $ref: '#/components/schemas/Deal'
+        - type: object
+          description: >-
+            Party-only detail. Exact location and counterparty phone exist
+            ONLY in this schema and ONLY for the two deal parties.
+          properties:
+            listing:
+              $ref: '#/components/schemas/ListingPublicView'
+            exact_lat:
+              type: number
+              format: double
+            exact_lng:
+              type: number
+              format: double
+            address_note:
+              type: string
+            seller_phone:
+              type: string
+            seller_name:
+              type: string
+            buyer_phone:
+              type: string
+            buyer_name:
+              type: string
+            buyer_vehicle_type:
+              type: string
+            buyer_plate:
+              type: string
+            buyer_rating_avg:
+              type: number
+            seller_rating_avg:
+              type: number
+    Subscription:
+      type: object
+      properties:
+        active:
+          type: boolean
+          description: Derived server-side as ends_at greater than now
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        price_toman:
+          type: integer
+          format: int64
+          example: 1000000
+          description: Current admin-configured price per period
+        period_days:
+          type: integer
+          example: 30
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        amount_toman:
+          type: integer
+          format: int64
+        gateway:
+          type: string
+          example: zarinpal
+        status:
+          type: string
+          enum: [created, redirected, verified, failed, cancelled]
+        gateway_ref_id:
+          type: string
+          nullable: true
+        paid_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    Rating:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        deal_id:
+          type: string
+          format: uuid
+        rater_id:
+          type: string
+          format: uuid
+        ratee_id:
+          type: string
+          format: uuid
+        score:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comment:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    Notification:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          example: offer.outbid
+        payload:
+          type: object
+          additionalProperties: true
+        read_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
